@@ -1,0 +1,232 @@
+"""Genetik algoritma (İP 2).
+
+Dört yapılandırma aynı motoru paylaşır; yalnızca seçilim ve operatörler değişir:
+
+* standart: ön çalışmadaki GA'nın operatörleri. Turnuva seçilimi (k = 3),
+  OX1 çaprazlama, takas ve yönelim mutasyonu, elitizm.
+* hibrit: standart + hibrit seçilim. Her ebeveyn p olasılıkla turnuva, 1 - p
+  olasılıkla sıra tabanlı rulet ile seçilir.
+* durak: standart + durak duyarlı operatörler. Popülasyonun bir bölümü
+  teslimat sırasının tersine göre tohumlanır; sıra mutasyonunda durak içi
+  takas ve durak bloğu taşıma hamleleri de kullanılır.
+* onerilen: hibrit seçilim + durak duyarlı operatörler.
+
+Kromozom: gen = (kutu, yönelim) demeti. Sıra bir permütasyondur (order);
+yönelim kutuya bağlıdır (ori_box[kutu]) ve çaprazlamada kutusuyla birlikte
+taşınır.
+
+Mutasyon yoğunluğu yapılandırmalar arasında eşittir: her çocukta mut_rate
+olasılıkla bir sıra hamlesi ve mut_rate olasılıkla bir yönelim hamlesi
+uygulanır. Standart GA'da sıra hamlesi her zaman takastır; durak duyarlı
+yapılandırmalarda takas, durak içi takas ve durak bloğu taşıma arasından
+eşit olasılıkla seçilir. Böylece fark, toplam mutasyon miktarından değil
+hamlenin türünden gelir.
+
+Uygunluk = hacim kullanımı - ceza. İhlal içeren her çözüm, ihlalsiz her
+çözümden düşük puan alır: ceza = 1 + (ihlalli kutu sayısı / n) + (ağırlık
+aşımı / toplam ağırlık). Nihai plan, en iyi kromozomun katı kipte
+çözümlenmesiyle elde edilir; katı kip ihlal yaratacak kutuyu yerleştirmez.
+"""
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from .decoder import Placement, decode
+from .instance import Instance
+
+YAPILANDIRMALAR = {
+    "standart": dict(p_tournament=1.0, seed_frac=0.0, stop_moves=False),
+    "hibrit": dict(p_tournament=0.7, seed_frac=0.0, stop_moves=False),
+    "durak": dict(p_tournament=1.0, seed_frac=0.2, stop_moves=True),
+    "onerilen": dict(p_tournament=0.7, seed_frac=0.2, stop_moves=True),
+}
+
+
+@dataclass
+class GAConfig:
+    pop_size: int = 50
+    max_evals: int = 5000
+    elite: int = 2
+    tournament_k: int = 3
+    cx_rate: float = 0.85
+    mut_rate: float = 0.15
+    p_tournament: float = 1.0  # 1 = yalnız turnuva (standart)
+    seed_frac: float = 0.0  # durak duyarlı tohumlanan birey oranı
+    stop_moves: bool = False  # durak içi takas ve durak bloğu taşıma
+    min_support: float = 0.0
+    seed: int = 0
+
+    @classmethod
+    def of(cls, name: str, **kw) -> "GAConfig":
+        return cls(**{**YAPILANDIRMALAR[name], **kw})
+
+
+@dataclass
+class GAResult:
+    order: np.ndarray
+    ori_box: np.ndarray
+    fitness: float
+    final: Placement  # en iyi kromozomun katı kipte çözümü (ihlalsiz plan)
+    evals: int
+    seconds: float
+    best_eval: int  # en iyi çözümün bulunduğu değerlendirme
+    history: list[tuple[int, float]] = field(default_factory=list)  # (değerlendirme, en iyi uygunluk)
+
+    @property
+    def volume_util(self) -> float:
+        return self.final.volume_util
+
+
+def fitness_of(inst: Instance, pl: Placement) -> float:
+    viol = int((pl.blocked | pl.on_fragile | pl.overloaded).sum())
+    if viol == 0 and pl.weight_excess <= 0.0:
+        return pl.volume_util
+    tw = float(inst.weight.sum()) or 1.0
+    return pl.volume_util - 1.0 - viol / inst.n - pl.weight_excess / tw
+
+
+# --------------------------------------------------------------- operatörler
+
+def ox1(p1: np.ndarray, p2: np.ndarray, rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
+    """Sıralı çaprazlama (OX1, Davis). Çocuk sırası ve her kutunun p1'den gelip
+    gelmediğini gösteren maske (kutu indeksine göre) döner."""
+    n = len(p1)
+    a, b = np.sort(rng.choice(n, 2, replace=False))
+    b += 1
+    child = np.empty(n, dtype=np.int64)
+    child[a:b] = p1[a:b]
+    from_p1 = np.zeros(n, dtype=bool)
+    from_p1[p1[a:b]] = True
+    rot = np.roll(p2, -b)
+    rest = rot[~from_p1[rot]]
+    child[(b + np.arange(n - (b - a))) % n] = rest
+    return child, from_p1
+
+
+def swap(order: np.ndarray, rng: np.random.Generator) -> None:
+    i, j = rng.choice(len(order), 2, replace=False)
+    order[i], order[j] = order[j], order[i]
+
+
+def intra_stop_swap(order: np.ndarray, stop: np.ndarray, rng: np.random.Generator) -> None:
+    """Aynı durağa ait iki kutunun yerini değiştirir (durak dizilişi bozulmaz)."""
+    i = int(rng.integers(len(order)))
+    same = np.flatnonzero(stop[order] == stop[order[i]])
+    if len(same) < 2:
+        return
+    j = int(rng.choice(same[same != i]))
+    order[i], order[j] = order[j], order[i]
+
+
+def stop_block_move(order: np.ndarray, stop: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """Rastgele bir genin içinde bulunduğu, aynı durağa ait en uzun ardışık
+    grubu kesip başka bir konuma taşır."""
+    n = len(order)
+    i = int(rng.integers(n))
+    s = stop[order[i]]
+    a = i
+    while a > 0 and stop[order[a - 1]] == s:
+        a -= 1
+    b = i + 1
+    while b < n and stop[order[b]] == s:
+        b += 1
+    block = order[a:b]
+    rest = np.concatenate([order[:a], order[b:]])
+    k = int(rng.integers(len(rest) + 1))
+    return np.concatenate([rest[:k], block, rest[k:]])
+
+
+def stop_seeded_order(stop: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """Son inecek kutular başta; aynı durağın kutuları kendi içinde rastgele."""
+    perm = rng.permutation(len(stop))
+    return perm[np.argsort(-stop[perm], kind="stable")]
+
+
+def random_orientations(allowed: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """Her kutu için izinli yönelimlerden rastgele biri."""
+    r = rng.random(allowed.shape) * allowed
+    return r.argmax(axis=1)
+
+
+def select(fit_sorted_idx: np.ndarray, fit: np.ndarray, cfg: GAConfig,
+           rank_p: np.ndarray, rng: np.random.Generator) -> int:
+    """Hibrit seçilim: p olasılıkla turnuva, aksi halde sıra tabanlı rulet."""
+    if rng.random() < cfg.p_tournament:
+        cand = rng.integers(len(fit), size=cfg.tournament_k)
+        return int(cand[np.argmax(fit[cand])])
+    return int(fit_sorted_idx[rng.choice(len(fit), p=rank_p)])
+
+
+# --------------------------------------------------------------------- motor
+
+def run_ga(inst: Instance, cfg: GAConfig) -> GAResult:
+    rng = np.random.default_rng(cfg.seed)
+    t0 = time.perf_counter()
+    n, N = inst.n, cfg.pop_size
+    allowed = inst.allowed_orientations()
+    has_stops = len(np.unique(inst.stop)) > 1
+    use_stop = cfg.stop_moves and has_stops
+    evals = 0
+
+    def evaluate(order, ori_box):
+        nonlocal evals
+        evals += 1
+        pl = decode(inst, order, ori_box[order], min_support=cfg.min_support, allowed=allowed)
+        return fitness_of(inst, pl)
+
+    n_seed = int(round(cfg.seed_frac * N)) if use_stop else 0
+    orders = [stop_seeded_order(inst.stop, rng) if i < n_seed else rng.permutation(n)
+              for i in range(N)]
+    oris = [random_orientations(allowed, rng) for _ in range(N)]
+    fit = np.array([evaluate(o, r) for o, r in zip(orders, oris)])
+    # sıra tabanlı rulet: en iyi N, en kötü 1 ağırlık
+    rank_w = np.arange(N, 0, -1, dtype=float)
+    rank_p = rank_w / rank_w.sum()
+
+    best_i = int(np.argmax(fit))
+    best = (orders[best_i].copy(), oris[best_i].copy(), float(fit[best_i]))
+    best_eval = int(best_i) + 1
+    history = [(evals, best[2])]
+
+    while evals < cfg.max_evals:
+        srt = np.argsort(-fit, kind="stable")
+        new_orders = [orders[i].copy() for i in srt[:cfg.elite]]
+        new_oris = [oris[i].copy() for i in srt[:cfg.elite]]
+        new_fit = [fit[i] for i in srt[:cfg.elite]]
+        while len(new_orders) < N and evals < cfg.max_evals:
+            i1 = select(srt, fit, cfg, rank_p, rng)
+            i2 = select(srt, fit, cfg, rank_p, rng)
+            if rng.random() < cfg.cx_rate:
+                child, from_p1 = ox1(orders[i1], orders[i2], rng)
+                cori = np.where(from_p1, oris[i1], oris[i2])
+            else:
+                child, cori = orders[i1].copy(), oris[i1].copy()
+            if rng.random() < cfg.mut_rate:
+                move = int(rng.integers(3)) if use_stop else 0
+                if move == 0:
+                    swap(child, rng)
+                elif move == 1:
+                    intra_stop_swap(child, inst.stop, rng)
+                else:
+                    child = stop_block_move(child, inst.stop, rng)
+            if rng.random() < cfg.mut_rate:
+                b = int(rng.integers(n))
+                opts = np.flatnonzero(allowed[b])
+                cori[b] = int(rng.choice(opts))
+            f = evaluate(child, cori)
+            new_orders.append(child)
+            new_oris.append(cori)
+            new_fit.append(f)
+            if f > best[2] + 1e-12:
+                best = (child.copy(), cori.copy(), f)
+                best_eval = evals
+                history.append((evals, f))
+        orders, oris, fit = new_orders, new_oris, np.array(new_fit)
+
+    final = decode(inst, best[0], best[1][best[0]], min_support=cfg.min_support,
+                   strict=True, allowed=allowed)
+    return GAResult(best[0], best[1], best[2], final, evals,
+                    time.perf_counter() - t0, best_eval, history)
