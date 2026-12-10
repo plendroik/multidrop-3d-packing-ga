@@ -22,7 +22,12 @@ yapılandırmalarda takas, durak içi takas ve durak bloğu taşıma arasından
 eşit olasılıkla seçilir. Böylece fark, toplam mutasyon miktarından değil
 hamlenin türünden gelir.
 
-Uygunluk = hacim kullanımı - ceza. İhlal içeren her çözüm, ihlalsiz her
+Değerlendirme kipi iki türlüdür. "ceza" (önerideki tanım): dekoder yumuşak
+kipte çalışır, uygunluk = hacim kullanımı - ceza. "kati": dekoder katı kipte
+çalışır, ihlal yaratacak kutuyu yerleştirmez; her çözüm ihlalsizdir ve
+uygunluk doğrudan nihai planın hacmidir.
+
+Ceza kipinde uygunluk = hacim kullanımı - ceza. İhlal içeren her çözüm, ihlalsiz her
 çözümden düşük puan alır: ceza = 1 + (ihlalli kutu sayısı / n) + (ağırlık
 aşımı / toplam ağırlık). Nihai plan, en iyi kromozomun katı kipte
 çözümlenmesiyle elde edilir; katı kip ihlal yaratacak kutuyu yerleştirmez.
@@ -57,6 +62,8 @@ class GAConfig:
     seed_frac: float = 0.0  # durak duyarlı tohumlanan birey oranı
     stop_moves: bool = False  # durak içi takas ve durak bloğu taşıma
     min_support: float = 0.0
+    heur_seed: bool = False  # başlangıca sezgisel sıralı bireyler (tüm yapılandırmalara eşit)
+    eval_mode: str = "ceza"  # "ceza": yumuşak kip + ceza, "kati": katı kip, uygunluk = hacim
     seed: int = 0
 
     @classmethod
@@ -170,17 +177,29 @@ def run_ga(inst: Instance, cfg: GAConfig) -> GAResult:
     has_stops = len(np.unique(inst.stop)) > 1
     use_stop = cfg.stop_moves and has_stops
     evals = 0
+    strict_eval = cfg.eval_mode == "kati"
 
     def evaluate(order, ori_box):
         nonlocal evals
         evals += 1
-        pl = decode(inst, order, ori_box[order], min_support=cfg.min_support, allowed=allowed)
+        pl = decode(inst, order, ori_box[order], min_support=cfg.min_support,
+                    strict=strict_eval, allowed=allowed)
         return fitness_of(inst, pl)
 
     n_seed = int(round(cfg.seed_frac * N)) if use_stop else 0
     orders = [stop_seeded_order(inst.stop, rng) if i < n_seed else rng.permutation(n)
               for i in range(N)]
     oris = [random_orientations(allowed, rng) for _ in range(N)]
+    if cfg.heur_seed:
+        # son bireylerin yerine: hacme göre azalan sıra; duraklı örnekte ayrıca
+        # durak (son inen önce) + durak içinde hacme göre azalan sıra
+        vol = inst.dims.prod(axis=1)
+        heur = [np.argsort(-vol, kind="stable")]
+        if has_stops:
+            heur.append(np.lexsort((-vol, -inst.stop)))
+        for h, o in enumerate(heur):
+            orders[N - 1 - h] = o.astype(np.int64)
+            oris[N - 1 - h] = allowed.argmax(axis=1)
     fit = np.array([evaluate(o, r) for o, r in zip(orders, oris)])
     # sıra tabanlı rulet: en iyi N, en kötü 1 ağırlık
     rank_w = np.arange(N, 0, -1, dtype=float)
