@@ -68,6 +68,8 @@ class GAConfig:
     p_tournament: float = 1.0  # 1 = yalnız turnuva (standart)
     seed_frac: float = 0.0  # durak duyarlı tohumlanan birey oranı
     stop_moves: bool = False  # durak içi takas ve durak bloğu taşıma
+    moves: tuple = ("takas", "durak_ici", "blok")  # stop_moves açıkken seçilecek sıra hamleleri
+    crossover: str = "ox1"  # "ox1" ya da "durak_ox" (durak dizilişini koruyan)
     min_support: float = 0.0
     heur_seed: bool = True  # başlangıca sezgisel sıralı bireyler (tüm yapılandırmalara eşit)
     eval_mode: str = "kati"  # "kati": katı kip, uygunluk = hacim; "ceza": yumuşak kip + ceza
@@ -117,6 +119,34 @@ def ox1(p1: np.ndarray, p2: np.ndarray, rng: np.random.Generator) -> tuple[np.nd
     rot = np.roll(p2, -b)
     rest = rot[~from_p1[rot]]
     child[(b + np.arange(n - (b - a))) % n] = rest
+    return child, from_p1
+
+
+def stop_ox(p1: np.ndarray, p2: np.ndarray, stop: np.ndarray,
+            rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
+    """Durak duyarlı sıralı çaprazlama.
+
+    Çocuğun her konumundaki durak etiketi p1'den gelir (durak dizilişi korunur).
+    Her durağın konumlarına o durağın kutuları, p1 ve p2'deki alt sıraları
+    üzerinde OX1 uygulanarak yerleştirilir. Tek kutulu duraklar p1'den aynen
+    alınır. Maske, kutunun yönelimini p1'den alıp almayacağını gösterir."""
+    n = len(p1)
+    child = np.empty(n, dtype=np.int64)
+    from_p1 = np.zeros(n, dtype=bool)
+    lab = stop[p1]
+    for s_ in np.unique(lab):
+        pos = np.flatnonzero(lab == s_)
+        a1 = p1[pos]
+        if len(a1) < 2:
+            child[pos] = a1
+            from_p1[a1] = True
+            continue
+        a2 = p2[stop[p2] == s_]
+        local = np.empty(n, dtype=np.int64)
+        local[a1] = np.arange(len(a1))
+        c, f = ox1(np.arange(len(a1)), local[a2], rng)
+        child[pos] = a1[c]
+        from_p1[a1[f]] = True
     return child, from_p1
 
 
@@ -193,7 +223,7 @@ def run_ga(inst: Instance, cfg: GAConfig) -> GAResult:
                     strict=strict_eval, allowed=allowed)
         return fitness_of(inst, pl)
 
-    n_seed = int(round(cfg.seed_frac * N)) if use_stop else 0
+    n_seed = int(round(cfg.seed_frac * N)) if has_stops else 0
     orders = [stop_seeded_order(inst.stop, rng) if i < n_seed else rng.permutation(n)
               for i in range(N)]
     oris = [random_orientations(allowed, rng) for _ in range(N)]
@@ -226,15 +256,18 @@ def run_ga(inst: Instance, cfg: GAConfig) -> GAResult:
             i1 = select(srt, fit, cfg, rank_p, rng)
             i2 = select(srt, fit, cfg, rank_p, rng)
             if rng.random() < cfg.cx_rate:
-                child, from_p1 = ox1(orders[i1], orders[i2], rng)
+                if cfg.crossover == "durak_ox" and has_stops:
+                    child, from_p1 = stop_ox(orders[i1], orders[i2], inst.stop, rng)
+                else:
+                    child, from_p1 = ox1(orders[i1], orders[i2], rng)
                 cori = np.where(from_p1, oris[i1], oris[i2])
             else:
                 child, cori = orders[i1].copy(), oris[i1].copy()
             if rng.random() < cfg.mut_rate:
-                move = int(rng.integers(3)) if use_stop else 0
-                if move == 0:
+                move = cfg.moves[int(rng.integers(len(cfg.moves)))] if use_stop else "takas"
+                if move == "takas":
                     swap(child, rng)
-                elif move == 1:
+                elif move == "durak_ici":
                     intra_stop_swap(child, inst.stop, rng)
                 else:
                     child = stop_block_move(child, inst.stop, rng)

@@ -4,7 +4,7 @@ import pytest
 from kutuga.br import load_br
 from kutuga.constraints import add_synthetic_constraints
 from kutuga.ga import (GAConfig, YAPILANDIRMALAR, intra_stop_swap, ox1, random_orientations,
-                       run_ga, stop_block_move, stop_seeded_order)
+                       run_ga, stop_block_move, stop_ox, stop_seeded_order)
 from kutuga.validate import check
 
 
@@ -121,3 +121,28 @@ def test_sezgisel_tohum_taban_cizgisinin_altina_dusmez():
                     strict=True).volume_util
     res = run_ga(inst, GAConfig.of("onerilen", max_evals=200, seed=0))
     assert res.volume_util >= greedy - 1e-12
+
+
+@pytest.mark.parametrize("seed", range(30))
+def test_durak_ox_durak_dizilisini_korur(seed):
+    rng = np.random.default_rng(seed)
+    n = 5 + seed
+    stop = rng.integers(1, 4, n)
+    p1, p2 = rng.permutation(n), rng.permutation(n)
+    child, from_p1 = stop_ox(p1, p2, stop, rng)
+    assert _perm(child, n)
+    assert (stop[child] == stop[p1]).all()
+    # her durağın içinde: p1'den gelenler p1'deki konumlarında
+    for s_ in np.unique(stop):
+        pos = np.flatnonzero(stop[p1] == s_)
+        keep = from_p1[p1[pos]]
+        assert (child[pos][keep] == p1[pos][keep]).all()
+
+
+def test_durak_ox_ile_ga_calisir():
+    inst = add_synthetic_constraints(load_br(2, 99), seed=99)
+    res = run_ga(inst, GAConfig.of("onerilen", max_evals=200, seed=1, crossover="durak_ox",
+                                   min_support=0.8))
+    f = res.final
+    r = check(inst, f.placed, f.pos, f.size, f.orient, min_support=0.8)
+    assert r.geometric_ok and not r.blocked and not r.overloaded and not r.on_fragile
