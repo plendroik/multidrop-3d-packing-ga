@@ -1,7 +1,7 @@
-# kutu-ga
+# multidrop-3d-packing-ga
 
 Teslimat sırası, ağırlık ve kırılganlık kısıtlı 3B kutu paketleme için genetik
-algoritma motoru. TÜBİTAK 2209-A önerisinin ve bitirme projesinin kodu.
+algoritma motoru (Python paketi: `kutuga`). TÜBİTAK 2209-A önerisinin ve bitirme projesinin kodu.
 Taban çizgisi olarak kullanılan TEKNOFEST prototipi ayrı depoda:
 [teknofest-linehaul-3Dpacking-kutulama](https://github.com/plendroik/teknofest-linehaul-3Dpacking-kutulama).
 
