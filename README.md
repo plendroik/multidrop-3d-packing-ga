@@ -61,9 +61,36 @@ yüksekte) ya da önünde (yz izdüşümü kesişen ve kapıya daha yakın) daha
 bir durakta inecek kutu varsa o kutu bloke sayılır (Junqueira vd., 2012a).
 İhlal ölçüsü bloke kutu sayısıdır.
 
+## İP 2: GA ve ön deneme
+
+`kutuga/ga.py` dört yapılandırmayı tek motorda çalıştırır: standart (turnuva,
+OX1, takas ve yönelim mutasyonu, elitizm), hibrit (p = 0,7 turnuva, kalanı sıra
+tabanlı rulet; p değeri İP 4'te ayarlanacak), durak (durak tohumlaması, durak
+içi takas, durak bloğu taşıma) ve onerilen (ikisi birlikte). Gen = (kutu,
+yönelim); yönelim çaprazlamada kutusuyla taşınır.
+
+Ön deneme (ayar kümesi: her sınıftan 99 ve 100 numaralı örnekler, 14 örnek;
+5.000 değerlendirme; kısıtlı örneklerde 5 durak ve destek 0,8; 3 tekrar):
+
+| | Standart | Önerilen |
+|---|---|---|
+| Kısıtsız, rastgele başlangıç | %80,7 | |
+| Kısıtsız, sezgisel tohumlu | %88,2 | |
+| Kısıtlı, ceza kipi | %34,1 | %40,6 |
+| Kısıtlı, katı kip | %51,2 | %58,1 |
+| Kısıtlı, katı kip + sezgisel tohum | %61,1 | %60,8 |
+
+GA'sız taban çizgileri: kısıtsız hacim sıralı %84,5; kısıtlı durak + hacim
+sıralı %47,1. Bir çalıştırma ortalama 40-50 saniye sürer.
+
+Bu sonuçlara göre varsayılanlar: katı kip değerlendirme ve dört yapılandırmada
+da sezgisel tohumlama. Bu ayarda önerilen GA'nın standart GA'ya üstünlüğü
+görülmedi; durak duyarlı operatörler yeniden tasarlanacak. Çalıştırma:
+`python scripts/deneme_ip2.py`, `python scripts/deneme_kip.py`.
+
 ## Sıradaki
 
-- İP 2: standart GA (karşılaştırma tabanı), hibrit seçilim, durak duyarlı operatörler.
+- İP 2: durak duyarlı operatörlerin yeniden tasarımı (güçlü taban çizgisini geçecek biçimde).
 - İP 3: rota katmanı.
 
 ## Lisans

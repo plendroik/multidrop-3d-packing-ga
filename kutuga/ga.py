@@ -22,10 +22,17 @@ yapılandırmalarda takas, durak içi takas ve durak bloğu taşıma arasından
 eşit olasılıkla seçilir. Böylece fark, toplam mutasyon miktarından değil
 hamlenin türünden gelir.
 
-Değerlendirme kipi iki türlüdür. "ceza" (önerideki tanım): dekoder yumuşak
-kipte çalışır, uygunluk = hacim kullanımı - ceza. "kati": dekoder katı kipte
+Değerlendirme kipi iki türlüdür. "kati" (varsayılan): dekoder katı kipte
 çalışır, ihlal yaratacak kutuyu yerleştirmez; her çözüm ihlalsizdir ve
-uygunluk doğrudan nihai planın hacmidir.
+uygunluk doğrudan nihai planın hacmidir. "ceza" (önerideki ilk tanım): dekoder
+yumuşak kipte çalışır, uygunluk = hacim kullanımı - ceza. Ön denemede ceza kipi
+5 duraklı kısıtlı örneklerde hiç ihlalsiz çözüm bulamadı (ayar kümesi, %34-41
+hacim); katı kip %51-58 verdi. Bu yüzden varsayılan katı kiptir.
+
+Sezgisel tohumlama (varsayılan açık, dört yapılandırmada da aynı): başlangıç
+popülasyonunun son bireyleri hacme göre azalan sıra ve (duraklı örnekte) durak +
+hacim sırasıdır. Rastgele başlayan GA, kısıtsız ayar kümesinde hacim sıralı
+sezgiselin gerisinde kaldı (%80,7'ye karşı %84,5); tohumlu GA %88,2 verdi.
 
 Ceza kipinde uygunluk = hacim kullanımı - ceza. İhlal içeren her çözüm, ihlalsiz her
 çözümden düşük puan alır: ceza = 1 + (ihlalli kutu sayısı / n) + (ağırlık
@@ -62,8 +69,8 @@ class GAConfig:
     seed_frac: float = 0.0  # durak duyarlı tohumlanan birey oranı
     stop_moves: bool = False  # durak içi takas ve durak bloğu taşıma
     min_support: float = 0.0
-    heur_seed: bool = False  # başlangıca sezgisel sıralı bireyler (tüm yapılandırmalara eşit)
-    eval_mode: str = "ceza"  # "ceza": yumuşak kip + ceza, "kati": katı kip, uygunluk = hacim
+    heur_seed: bool = True  # başlangıca sezgisel sıralı bireyler (tüm yapılandırmalara eşit)
+    eval_mode: str = "kati"  # "kati": katı kip, uygunluk = hacim; "ceza": yumuşak kip + ceza
     seed: int = 0
 
     @classmethod

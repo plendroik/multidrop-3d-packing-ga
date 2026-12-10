@@ -108,5 +108,16 @@ def test_ga_tohumla_tekrarlanabilir():
 def test_ga_taban_cizgisini_gecer():
     # kısıtsız BR örneğinde GA, rastgele başlangıç popülasyonunun en iyisinden iyi olmalı
     inst = load_br(1, 2)
-    res = run_ga(inst, GAConfig.of("standart", max_evals=1000, seed=0))
+    res = run_ga(inst, GAConfig.of("standart", max_evals=1000, seed=0, heur_seed=False))
     assert res.history[-1][1] > res.history[0][1]
+
+
+def test_sezgisel_tohum_taban_cizgisinin_altina_dusmez():
+    import numpy as np
+    from kutuga.decoder import decode
+    inst = add_synthetic_constraints(load_br(4, 99), seed=99)
+    vol = inst.dims.prod(axis=1)
+    greedy = decode(inst, np.lexsort((-vol, -inst.stop)), np.zeros(inst.n, int),
+                    strict=True).volume_util
+    res = run_ga(inst, GAConfig.of("onerilen", max_evals=200, seed=0))
+    assert res.volume_util >= greedy - 1e-12
