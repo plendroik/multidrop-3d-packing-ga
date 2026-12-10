@@ -2,7 +2,7 @@
 
 Kısıtlı ayar kümesi (14 örnek, sentetik kısıt, destek 0,8), katı kip, sezgisel
 tohum açık, 5.000 değerlendirme, 5 tekrar.
-Kullanım: python scripts/ablasyon.py [tekrar] [ilk]   (ilk = ilk ablasyon kümesi) Her satır standart GA'ya tek bir
+Kullanım: python scripts/ablasyon.py [tekrar] [ilk|durak_ox|butce|one_al] [değerlendirme] Her satır standart GA'ya tek bir
 bileşen ekler (ya da önerilen GA'dan çıkarır).
 """
 from __future__ import annotations
@@ -29,7 +29,24 @@ VARYANTLAR = {
     "+durak ox +iki hamle": dict(crossover="durak_ox", stop_moves=True),
     "durak ox +tohum +hamleler": dict(crossover="durak_ox", seed_frac=0.2, stop_moves=True),
 }
-if len(sys.argv) > 2 and sys.argv[2] == "ilk":
+KUME = sys.argv[2] if len(sys.argv) > 2 else "durak_ox"
+EVALS = int(sys.argv[3]) if len(sys.argv) > 3 else 5000
+if KUME == "butce":
+    VARYANTLAR = {
+        "standart": dict(),
+        "+iki hamle": dict(stop_moves=True),
+        "durak (tohum+hamleler)": dict(seed_frac=0.2, stop_moves=True),
+        "onerilen": dict(p_tournament=0.7, seed_frac=0.2, stop_moves=True),
+    }
+if KUME == "one_al":
+    VARYANTLAR = {
+        "standart": dict(),
+        "+one al": dict(stop_moves=True, moves=("takas", "one_al")),
+        "+one al +durak ici": dict(stop_moves=True, moves=("takas", "one_al", "durak_ici")),
+        "+one al +tohum": dict(stop_moves=True, moves=("takas", "one_al"), seed_frac=0.2),
+        "+one al +hibrit": dict(stop_moves=True, moves=("takas", "one_al"), p_tournament=0.7),
+    }
+if KUME == "ilk":
     VARYANTLAR = {
         "standart": dict(),
         "+hibrit secilim": dict(p_tournament=0.7),
@@ -45,7 +62,8 @@ if len(sys.argv) > 2 and sys.argv[2] == "ilk":
 def is_(args):
     c, i, ad, t = args
     inst = add_synthetic_constraints(load_br(c, i), seed=i)
-    r = run_ga(inst, GAConfig.of("standart", seed=t, min_support=0.8, **VARYANTLAR[ad]))
+    r = run_ga(inst, GAConfig.of("standart", seed=t, min_support=0.8, max_evals=EVALS,
+                                 **VARYANTLAR[ad]))
     return dict(ornek=f"BR{c}-{i}", ad=ad, tohum=t, hacim=r.volume_util, en_iyi_deg=r.best_eval)
 
 
@@ -56,7 +74,7 @@ def main():
     with ProcessPoolExecutor(30) as ex:
         sonuc = list(ex.map(is_, isler, chunksize=1))
     (ROOT / "sonuclar").mkdir(exist_ok=True)
-    ad_dosya = "ablasyon.json" if len(sys.argv) > 2 and sys.argv[2] == "ilk" else "ablasyon_durak_ox.json"
+    ad_dosya = f"ablasyon_{KUME}_{EVALS}.json"
     (ROOT / "sonuclar" / ad_dosya).write_text(json.dumps(sonuc, indent=1), encoding="utf-8")
     print(f"süre {time.perf_counter() - t0:.0f} s, {len(sonuc)} çalıştırma")
     # örnek bazında tekrar ortalaması, standarda göre eşleştirilmiş fark

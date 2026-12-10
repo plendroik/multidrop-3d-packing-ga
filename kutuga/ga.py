@@ -183,6 +183,30 @@ def stop_block_move(order: np.ndarray, stop: np.ndarray, rng: np.random.Generato
     return np.concatenate([rest[:k], block, rest[k:]])
 
 
+def move_unplaced_forward(order: np.ndarray, unplaced: np.ndarray, stop: np.ndarray,
+                          use_stop: bool, rng: np.random.Generator) -> np.ndarray:
+    """Ebeveynde yerleşemeyen bir kutuyu daha öne taşır.
+
+    Duraklı örnekte hedef konum, aynı durağın kutularının bulunduğu konumlardan
+    kutunun şimdiki konumundan önce gelenler arasından seçilir; böylece durak
+    dizilişi korunur. Durak yoksa hedef, önceki konumlardan rastgele biridir.
+    Yerleşmeyen kutu yoksa sıra değişmez."""
+    cand = np.flatnonzero(unplaced[order])
+    if len(cand) == 0:
+        return order
+    i = int(rng.choice(cand))
+    if use_stop:
+        same = np.flatnonzero(stop[order[:i]] == stop[order[i]])
+    else:
+        same = np.arange(i)
+    if len(same) == 0:
+        return order
+    k = int(rng.choice(same))
+    b = order[i]
+    rest = np.delete(order, i)
+    return np.insert(rest, k, b)
+
+
 def stop_seeded_order(stop: np.ndarray, rng: np.random.Generator) -> np.ndarray:
     """Son inecek kutular başta; aynı durağın kutuları kendi içinde rastgele."""
     perm = rng.permutation(len(stop))
@@ -221,7 +245,7 @@ def run_ga(inst: Instance, cfg: GAConfig) -> GAResult:
         evals += 1
         pl = decode(inst, order, ori_box[order], min_support=cfg.min_support,
                     strict=strict_eval, allowed=allowed)
-        return fitness_of(inst, pl)
+        return fitness_of(inst, pl), ~pl.placed
 
     n_seed = int(round(cfg.seed_frac * N)) if has_stops else 0
     orders = [stop_seeded_order(inst.stop, rng) if i < n_seed else rng.permutation(n)
@@ -237,7 +261,9 @@ def run_ga(inst: Instance, cfg: GAConfig) -> GAResult:
         for h, o in enumerate(heur):
             orders[N - 1 - h] = o.astype(np.int64)
             oris[N - 1 - h] = allowed.argmax(axis=1)
-    fit = np.array([evaluate(o, r) for o, r in zip(orders, oris)])
+    ev = [evaluate(o, r) for o, r in zip(orders, oris)]
+    fit = np.array([e[0] for e in ev])
+    unpl = [e[1] for e in ev]
     # sıra tabanlı rulet: en iyi N, en kötü 1 ağırlık
     rank_w = np.arange(N, 0, -1, dtype=float)
     rank_p = rank_w / rank_w.sum()
@@ -252,6 +278,7 @@ def run_ga(inst: Instance, cfg: GAConfig) -> GAResult:
         new_orders = [orders[i].copy() for i in srt[:cfg.elite]]
         new_oris = [oris[i].copy() for i in srt[:cfg.elite]]
         new_fit = [fit[i] for i in srt[:cfg.elite]]
+        new_unpl = [unpl[i] for i in srt[:cfg.elite]]
         while len(new_orders) < N and evals < cfg.max_evals:
             i1 = select(srt, fit, cfg, rank_p, rng)
             i2 = select(srt, fit, cfg, rank_p, rng)
@@ -269,21 +296,24 @@ def run_ga(inst: Instance, cfg: GAConfig) -> GAResult:
                     swap(child, rng)
                 elif move == "durak_ici":
                     intra_stop_swap(child, inst.stop, rng)
+                elif move == "one_al":
+                    child = move_unplaced_forward(child, unpl[i1], inst.stop, has_stops, rng)
                 else:
                     child = stop_block_move(child, inst.stop, rng)
             if rng.random() < cfg.mut_rate:
                 b = int(rng.integers(n))
                 opts = np.flatnonzero(allowed[b])
                 cori[b] = int(rng.choice(opts))
-            f = evaluate(child, cori)
+            f, u = evaluate(child, cori)
             new_orders.append(child)
             new_oris.append(cori)
             new_fit.append(f)
+            new_unpl.append(u)
             if f > best[2] + 1e-12:
                 best = (child.copy(), cori.copy(), f)
                 best_eval = evals
                 history.append((evals, f))
-        orders, oris, fit = new_orders, new_oris, np.array(new_fit)
+        orders, oris, fit, unpl = new_orders, new_oris, np.array(new_fit), new_unpl
 
     final = decode(inst, best[0], best[1][best[0]], min_support=cfg.min_support,
                    strict=True, allowed=allowed)

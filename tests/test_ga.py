@@ -4,7 +4,8 @@ import pytest
 from kutuga.br import load_br
 from kutuga.constraints import add_synthetic_constraints
 from kutuga.ga import (GAConfig, YAPILANDIRMALAR, intra_stop_swap, ox1, random_orientations,
-                       run_ga, stop_block_move, stop_ox, stop_seeded_order)
+                       move_unplaced_forward, run_ga, stop_block_move, stop_ox,
+                       stop_seeded_order)
 from kutuga.validate import check
 
 
@@ -143,6 +144,35 @@ def test_durak_ox_ile_ga_calisir():
     inst = add_synthetic_constraints(load_br(2, 99), seed=99)
     res = run_ga(inst, GAConfig.of("onerilen", max_evals=200, seed=1, crossover="durak_ox",
                                    min_support=0.8))
+    f = res.final
+    r = check(inst, f.placed, f.pos, f.size, f.orient, min_support=0.8)
+    assert r.geometric_ok and not r.blocked and not r.overloaded and not r.on_fragile
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_one_alma(seed):
+    rng = np.random.default_rng(seed)
+    n = 30
+    stop = rng.integers(1, 4, n)
+    order = stop_seeded_order(stop, rng)
+    unplaced = rng.random(n) < 0.3
+    new = move_unplaced_forward(order, unplaced, stop, True, rng)
+    assert _perm(new, n)
+    assert (stop[new] == stop[order]).all()  # durak dizilişi korunur
+    moved = [b for b in range(n) if np.flatnonzero(new == b)[0] < np.flatnonzero(order == b)[0]]
+    assert len(moved) <= 1 and all(unplaced[b] for b in moved)
+
+
+def test_one_alma_yerlesmeyen_yoksa_degismez():
+    rng = np.random.default_rng(0)
+    order = rng.permutation(10)
+    assert (move_unplaced_forward(order, np.zeros(10, bool), np.ones(10, int), True, rng) == order).all()
+
+
+def test_one_alma_ile_ga_calisir():
+    inst = add_synthetic_constraints(load_br(5, 99), seed=99)
+    res = run_ga(inst, GAConfig.of("standart", max_evals=300, seed=2, min_support=0.8,
+                                   stop_moves=True, moves=("takas", "one_al")))
     f = res.final
     r = check(inst, f.placed, f.pos, f.size, f.orient, min_support=0.8)
     assert r.geometric_ok and not r.blocked and not r.overloaded and not r.on_fragile
