@@ -26,6 +26,8 @@ class Report:
     unsupported: list[int] = field(default_factory=list)
     on_fragile: set[int] = field(default_factory=set)
     blocked: set[int] = field(default_factory=set)
+    overloaded: set[int] = field(default_factory=set)
+    load: dict = field(default_factory=dict)
     total_weight: float = 0.0
     weight_excess: float = 0.0
     volume_util: float = 0.0
@@ -86,6 +88,25 @@ def check(inst: Instance, placed, pos, size, orient, *, min_support: float = 0.0
             front = oyz and pos[j][0] >= pos[i][0] + size[i][0] - TOL
             if above or front:
                 r.blocked.add(i)
+    # yük taşıma: yukarıdan aşağı, her kutu (ağırlık + üstündeki yük) değerini
+    # altındaki kutulara temas alanı oranında aktarır
+    load = {i: 0.0 for i in idx}
+    for i in sorted(idx, key=lambda q: -pos[q][2]):
+        z = pos[i][2]
+        if z <= TOL:
+            continue
+        sup = []
+        for j in idx:
+            if j != i and abs(pos[j][2] + size[j][2] - z) <= TOL:
+                ov = (_ov(pos[i][0], pos[i][0] + size[i][0], pos[j][0], pos[j][0] + size[j][0])
+                      * _ov(pos[i][1], pos[i][1] + size[i][1], pos[j][1], pos[j][1] + size[j][1]))
+                if ov > TOL:
+                    sup.append((j, ov))
+        tot = sum(a for _, a in sup)
+        for j, a in sup:
+            load[j] += (inst.weight[i] + load[i]) * a / tot
+    r.load = load
+    r.overloaded = {i for i in idx if load[i] > inst.load_cap[i] + 1e-6 * max(1.0, load[i])}
     r.total_weight = float(inst.weight[idx].sum()) if idx else 0.0
     r.weight_excess = max(0.0, r.total_weight - inst.max_weight)
     r.volume_util = float(sum(np.prod(size[i]) for i in idx)) / inst.container_volume

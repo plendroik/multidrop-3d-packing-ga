@@ -14,11 +14,20 @@ Kısıtlar
     - teslimat sırası: bir kutunun üstünde (xy izdüşümü kesişen ve daha
       yüksekte) ya da önünde (yz izdüşümü kesişen ve kapıya daha yakın)
       daha sonraki bir durakta inecek kutu bulunamaz (Junqueira vd., 2012a),
-    - toplam ağırlık kapasitesi.
+    - toplam ağırlık kapasitesi,
+    - yük taşıma: bir kutunun üstüne binen toplam ağırlık, o kutunun taşıma
+      kapasitesini aşamaz. Her kutu kendi ağırlığını ve üstündeki yükü,
+      altındaki kutulara temas alanı oranında aktarır; yük zemine kadar
+      zincirleme iner.
 
 Yumuşak kipte ihlaller sayılır ve uygunluk fonksiyonunda cezalandırılır;
 katı kipte ihlal yaratacak yerleşim seçilmez, hiçbir uygun yer yoksa kutu
 yerleşmeyenler listesine düşer.
+
+Yük taşıma etkinken (en az bir kutunun kapasitesi sonluysa) bir kutu, daha
+önce yerleşmiş bir kutunun alt yüzüne üstten temas edecek biçimde araya
+sokulamaz. Gerçek yüklemede kutular aşağıdan yukarı dizilir; bu kural ayrıca
+yük yollarının yerleşimden sonra değişmemesini sağlar.
 """
 from __future__ import annotations
 
@@ -43,6 +52,8 @@ class Placement:
     orient: np.ndarray  # (n,) yönelim indeksi, -1 = yerleşmedi
     blocked: np.ndarray  # (n,) bool: teslimat sırası ihlali olan kutu
     on_fragile: np.ndarray  # (n,) bool: kırılgan kutunun üstüne basan kutu
+    overloaded: np.ndarray  # (n,) bool: taşıma kapasitesi aşılan kutu
+    load: np.ndarray  # (n,) kutunun üstüne binen toplam ağırlık
     weight_excess: float
     volume_util: float
 
@@ -58,10 +69,14 @@ class Placement:
     def n_fragile_viol(self) -> int:
         return int(self.on_fragile.sum())
 
+    @property
+    def n_overloaded(self) -> int:
+        return int(self.overloaded.sum())
+
 
 @njit(cache=True)
 def _overlap_1d(a0, a1, b0, b1):
-    """[a0,a1) ile [b0,b1) kesişim uzunluğu (negatifse 0)."""
+    """[a0,a1) ile [b0,b1) kesişim uzunluğu (çok küçükse 0)."""
     v = min(a1, b1) - max(a0, b0)
     return v if v > TOL else 0.0
 
@@ -116,10 +131,15 @@ def _project(X, Y, Z, axis, k, px, py, pz, sx, sy, sz):
 
 
 @njit(cache=True)
-def _decode_core(order, orient_pref, dims, allowed, weight, fragile, stop,
+def _decode_core(order, orient_pref, dims, allowed, weight, fragile, stop, load_cap,
                  L, W, H, max_weight, min_support, strict):
     n = dims.shape[0]
-    # yerleşmiş kutular (yerleştirme sırasıyla)
+    use_load = False
+    for i in range(n):
+        if load_cap[i] < np.inf:
+            use_load = True
+            break
+    # yerleşmiş kutular, yerleştirme sırasına göre "yuva" (slot) indeksli
     px = np.empty(n)
     py = np.empty(n)
     pz = np.empty(n)
@@ -127,7 +147,17 @@ def _decode_core(order, orient_pref, dims, allowed, weight, fragile, stop,
     sy = np.empty(n)
     sz = np.empty(n)
     pid = np.empty(n, dtype=np.int64)
+    ld = np.zeros(n)  # yuvanın üstüne binen yük
     k = 0
+    # yük yolları: yuva s'nin destekçileri sup_t[sup_ptr[s]:sup_ptr[s+1]], payları sup_f
+    sup_ptr = np.zeros(n + 1, dtype=np.int64)
+    nsup = n * n if use_load else 1
+    sup_t = np.empty(nsup, dtype=np.int64)
+    sup_f = np.empty(nsup)
+    zord = np.empty(n, dtype=np.int64)  # yuvalar, alt z'ye göre azalan
+    delta = np.zeros(n)
+    cs_t = np.empty(n, dtype=np.int64)  # aday yerleşimin destekçileri
+    cs_a = np.empty(n)
     # çıktılar (kutu indeksine göre)
     placed = np.zeros(n, dtype=np.bool_)
     pos = np.zeros((n, 3))
@@ -135,6 +165,7 @@ def _decode_core(order, orient_pref, dims, allowed, weight, fragile, stop,
     orient = -np.ones(n, dtype=np.int64)
     blocked = np.zeros(n, dtype=np.bool_)
     on_fragile = np.zeros(n, dtype=np.bool_)
+    overloaded = np.zeros(n, dtype=np.bool_)
     total_w = 0.0
     weight_excess = 0.0
     # uç noktalar, (x, z, y) sırasına göre sıralı tutulur
@@ -147,14 +178,13 @@ def _decode_core(order, orient_pref, dims, allowed, weight, fragile, stop,
     ez[0] = 0.0
     ne = 1
     ori_try = np.empty(6, dtype=np.int64)
-    new_blk = np.empty(n, dtype=np.int64)  # aday yerleşimin bloke edeceği kutular
-    new_frg = np.empty(n, dtype=np.int64)  # aday kırılgan kutunun üstünde kalacak kutular
+    new_blk = np.empty(n, dtype=np.int64)
+    new_frg = np.empty(n, dtype=np.int64)
 
     for t in range(n):
         b = order[t]
         wb = weight[b]
-        over_w = total_w + wb > max_weight + TOL
-        if over_w and strict:
+        if strict and total_w + wb > max_weight + TOL:
             continue
         # denenecek yönelimler: önce tercih edilen, sonra diğer izinliler
         no = 0
@@ -175,6 +205,8 @@ def _decode_core(order, orient_pref, dims, allowed, weight, fragile, stop,
         b_onfrag = False
         b_nblk = 0
         b_nfrg = 0
+        b_ncs = 0
+        b_area = 1.0
         for e in range(ne):
             X = ex[e]
             Y = ey[e]
@@ -195,30 +227,37 @@ def _decode_core(order, orient_pref, dims, allowed, weight, fragile, stop,
                         break
                 if not ok:
                     continue
-                # destek ve kırılganlık (alttaki temas yüzeyleri)
+                # alttaki temas yüzeyleri: destek, kırılganlık, yük yolu
                 onfrag = False
+                ncs = 0
+                area = 0.0
                 if Z > TOL:
-                    area = 0.0
                     for j in range(k):
                         if abs(pz[j] + sz[j] - Z) <= TOL:
                             ov = (_overlap_1d(X, X + a, px[j], px[j] + sx[j])
                                   * _overlap_1d(Y, Y + bw, py[j], py[j] + sy[j]))
                             if ov > 0.0:
                                 area += ov
+                                cs_t[ncs] = j
+                                cs_a[ncs] = ov
+                                ncs += 1
                                 if fragile[pid[j]]:
                                     onfrag = True
                     if min_support > 0.0 and area < min_support * a * bw - TOL:
                         continue
-                # yeni kutu kırılgansa: üst yüzüne önceden basmış kutular
-                # (destek şartı yokken havada kalmış kutuların altına girebilir)
+                # üstteki temas yüzeyleri: daha önce yerleşmiş kutunun altına girme
                 nf = 0
-                if fragile[b]:
-                    for j in range(k):
-                        if (abs(pz[j] - (Z + c)) <= TOL
-                                and _overlap_1d(X, X + a, px[j], px[j] + sx[j]) > 0.0
-                                and _overlap_1d(Y, Y + bw, py[j], py[j] + sy[j]) > 0.0):
+                under = False
+                for j in range(k if (use_load or fragile[b]) else 0):
+                    if (abs(pz[j] - (Z + c)) <= TOL
+                            and _overlap_1d(X, X + a, px[j], px[j] + sx[j]) > 0.0
+                            and _overlap_1d(Y, Y + bw, py[j], py[j] + sy[j]) > 0.0):
+                        under = True
+                        if fragile[b]:
                             new_frg[nf] = pid[j]
                             nf += 1
+                if use_load and under:
+                    continue
                 if strict and (onfrag or nf > 0):
                     continue
                 # teslimat sırası: üst/alt (xy) ve ön/arka (yz) ilişkileri
@@ -248,6 +287,25 @@ def _decode_core(order, orient_pref, dims, allowed, weight, fragile, stop,
                             selfblk = True
                 if strict and (selfblk or nb > 0):
                     continue
+                # yük taşıma: yeni ağırlığı yük yolları boyunca aşağı dağıt
+                if use_load and ncs > 0 and wb > 0.0:
+                    for i in range(ncs):
+                        delta[cs_t[i]] += wb * cs_a[i] / area
+                    for zi in range(k):
+                        s = zord[zi]
+                        if delta[s] > 0.0:
+                            for r in range(sup_ptr[s], sup_ptr[s + 1]):
+                                delta[sup_t[r]] += delta[s] * sup_f[r]
+                    if strict:
+                        over = False
+                        for s in range(k):
+                            if delta[s] > 0.0 and ld[s] + delta[s] > load_cap[pid[s]] + TOL:
+                                over = True
+                                break
+                        if over:
+                            for s in range(k):
+                                delta[s] = 0.0
+                            continue
                 found = True
                 bx = X
                 by = Y
@@ -260,6 +318,8 @@ def _decode_core(order, orient_pref, dims, allowed, weight, fragile, stop,
                 b_onfrag = onfrag
                 b_nblk = nb
                 b_nfrg = nf
+                b_ncs = ncs
+                b_area = area
                 break
             if found:
                 break
@@ -275,7 +335,6 @@ def _decode_core(order, orient_pref, dims, allowed, weight, fragile, stop,
         sy[k] = bb
         sz[k] = bc
         pid[k] = b
-        k += 1
         placed[b] = True
         pos[b, 0] = bx
         pos[b, 1] = by
@@ -294,6 +353,29 @@ def _decode_core(order, orient_pref, dims, allowed, weight, fragile, stop,
         total_w += wb
         if total_w > max_weight + TOL:
             weight_excess = total_w - max_weight
+        if use_load:
+            for s in range(k):
+                if delta[s] > 0.0:
+                    ld[s] += delta[s]
+                    delta[s] = 0.0
+                    if ld[s] > load_cap[pid[s]] + TOL:
+                        overloaded[pid[s]] = True
+            # yeni yuvanın yük yolu
+            base = sup_ptr[k]
+            for i in range(b_ncs):
+                sup_t[base + i] = cs_t[i]
+                sup_f[base + i] = cs_a[i] / b_area
+            sup_ptr[k + 1] = base + b_ncs
+            # zord'a alt z'ye göre azalan sırada ekle
+            ins = k
+            for zi in range(k):
+                if pz[zord[zi]] < bz:
+                    ins = zi
+                    break
+            for zi in range(k, ins, -1):
+                zord[zi] = zord[zi - 1]
+            zord[ins] = k
+        k += 1
 
         # yeni kutunun hacmine düşen uç noktaları sil
         m = 0
@@ -331,7 +413,6 @@ def _decode_core(order, orient_pref, dims, allowed, weight, fragile, stop,
                 continue
             if _inside_any(X, Y, Z, k, px, py, pz, sx, sy, sz):
                 continue
-            # sıralı ekleme (yinelenenleri atla)
             dup = False
             ins = ne
             for e in range(ne):
@@ -351,8 +432,10 @@ def _decode_core(order, orient_pref, dims, allowed, weight, fragile, stop,
             ez[ins] = Z
             ne += 1
 
-    return placed, pos, size, orient, blocked, on_fragile, weight_excess
-
+    load = np.zeros(n)
+    for s in range(k):
+        load[pid[s]] = ld[s]
+    return placed, pos, size, orient, blocked, on_fragile, overloaded, load, weight_excess
 
 
 def decode(inst: Instance, order: np.ndarray, orient_pref: np.ndarray, *,
@@ -367,9 +450,10 @@ def decode(inst: Instance, order: np.ndarray, orient_pref: np.ndarray, *,
     if allowed is None:
         allowed = inst.allowed_orientations()
     L, W, H = (float(v) for v in inst.container)
-    placed, pos, size, orient, blocked, on_fragile, wex = _decode_core(
+    placed, pos, size, orient, blocked, on_fragile, overloaded, load, wex = _decode_core(
         np.asarray(order, dtype=np.int64), np.asarray(orient_pref, dtype=np.int64),
-        inst.dims, allowed, inst.weight, inst.fragile, inst.stop,
+        inst.dims, allowed, inst.weight, inst.fragile, inst.stop, inst.load_cap,
         L, W, H, float(inst.max_weight), float(min_support), bool(strict))
     vol = float((size[placed].prod(axis=1)).sum()) / inst.container_volume
-    return Placement(placed, pos, size, orient, blocked, on_fragile, float(wex), vol)
+    return Placement(placed, pos, size, orient, blocked, on_fragile, overloaded, load,
+                     float(wex), vol)

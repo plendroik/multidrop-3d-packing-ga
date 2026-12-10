@@ -2,16 +2,15 @@ import numpy as np
 import pytest
 
 from kutuga.br import load_br
+from kutuga.constraints import add_synthetic_constraints
 from kutuga.decoder import decode
 from kutuga.instance import Instance
 from kutuga.validate import check
 
 
 def _random_constraints(inst: Instance, rng, n_stops=5, p_fragile=0.2):
-    inst.stop = rng.integers(1, n_stops + 1, inst.n)
-    inst.fragile = rng.random(inst.n) < p_fragile
-    inst.weight = rng.uniform(1, 30, inst.n)
-    return inst
+    return add_synthetic_constraints(inst, int(rng.integers(1 << 30)), n_stops=n_stops,
+                                     p_fragile=p_fragile)
 
 
 def test_br_okuma():
@@ -44,6 +43,9 @@ def test_yumusak_kip_ihlal_olcumu_kontrolcuyle_ayni(seed):
     assert r.geometric_ok
     assert set(np.flatnonzero(pl.blocked)) == r.blocked
     assert set(np.flatnonzero(pl.on_fragile)) == r.on_fragile
+    assert set(np.flatnonzero(pl.overloaded)) == r.overloaded
+    for i in np.flatnonzero(pl.placed):
+        assert pl.load[i] == pytest.approx(r.load[i], rel=1e-9, abs=1e-9)
 
 
 @pytest.mark.parametrize("seed", range(20))
@@ -54,7 +56,7 @@ def test_kati_kip_ihlalsiz(seed):
     pl = decode(inst, rng.permutation(inst.n), rng.integers(0, 6, inst.n), strict=True)
     r = check(inst, pl.placed, pl.pos, pl.size, pl.orient)
     assert r.geometric_ok
-    assert not r.blocked and not r.on_fragile
+    assert not r.blocked and not r.on_fragile and not r.overloaded
     assert r.weight_excess == 0.0
     assert pl.n_placed > 0
 

@@ -29,6 +29,7 @@ class Instance:
     fragile: np.ndarray = field(default=None)  # (n,) bool
     stop: np.ndarray = field(default=None)  # (n,) int, 1 = ilk inen
     type_id: np.ndarray = field(default=None)  # (n,) kutu tipi
+    load_cap: np.ndarray = field(default=None)  # (n,) üstüne binebilecek en fazla ağırlık
     max_weight: float = np.inf
 
     def __post_init__(self) -> None:
@@ -42,12 +43,15 @@ class Instance:
             self.fragile = np.zeros(n, dtype=np.bool_)
         if self.stop is None:
             self.stop = np.ones(n, dtype=np.int64)
+        if self.load_cap is None:
+            self.load_cap = np.full(n, np.inf)
         if self.type_id is None:
             self.type_id = np.arange(n, dtype=np.int64)
         self.weight = np.asarray(self.weight, dtype=np.float64)
         self.fragile = np.asarray(self.fragile, dtype=np.bool_)
         self.stop = np.asarray(self.stop, dtype=np.int64)
         self.type_id = np.asarray(self.type_id, dtype=np.int64)
+        self.load_cap = np.asarray(self.load_cap, dtype=np.float64)
         if (self.dims <= 0).any():
             raise ValueError(f"{self.name}: kutu boyutları pozitif olmalı")
         if not self.vert_ok.any(axis=1).all():
