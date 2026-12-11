@@ -88,10 +88,51 @@ da sezgisel tohumlama. Bu ayarda önerilen GA'nın standart GA'ya üstünlüğü
 görülmedi; durak duyarlı operatörler yeniden tasarlanacak. Çalıştırma:
 `python scripts/deneme_ip2.py`, `python scripts/deneme_kip.py`.
 
+## İP 2: ablasyon (2026-12-11)
+
+Kısıtlı ayar kümesi (14 örnek, 5 durak, destek 0,8), katı kip, sezgisel tohum
+açık, 5 tekrar. Fark: örnek başına tekrar ortalamasının standart GA'dan farkı
+(puan); p: eşleştirilmiş Wilcoxon işaretli sıralar testi (14 örnek).
+
+| Varyant | Bütçe | Ort. hacim | Fark | p |
+|---|---|---|---|---|
+| standart | 5.000 | %61,12 | | |
+| + hibrit seçilim (p = 0,7) | 5.000 | %60,67 | -0,45 | 0,15 |
+| + durak tohumu | 5.000 | %61,10 | -0,01 | 0,43 |
+| + durak içi takas | 5.000 | %60,36 | -0,76 | 0,19 |
+| + blok taşıma | 5.000 | %60,87 | -0,25 | 0,58 |
+| + iki durak hamlesi | 5.000 | %61,42 | +0,30 | 0,10 |
+| durak (tohum + hamleler) | 5.000 | %61,42 | +0,30 | 0,43 |
+| önerilen | 5.000 | %60,53 | -0,59 | 0,33 |
+| + durak duyarlı çaprazlama | 5.000 | %60,19 | -0,92 | 0,30 |
+| + durak duyarlı çaprazlama + tohum + hamleler | 5.000 | %60,88 | -0,24 | 1,00 |
+| + öne alma | 5.000 | %61,24 | +0,12 | 0,58 |
+| + öne alma + durak içi takas | 5.000 | %61,34 | +0,22 | 0,63 |
+| standart | 20.000 | %62,75 | | |
+| durak (tohum + hamleler) | 20.000 | %63,20 | +0,45 | 0,39 |
+| önerilen | 20.000 | %62,21 | -0,54 | 0,39 |
+
+Hiçbir bileşen, sezgisel tohumlu standart GA'ya göre anlamlı fark yaratmadı.
+Tohum olmadan önerilen GA yaklaşık 7 puan öndeydi (%51,2'ye karşı %58,1); bu
+kazanç, durak sırasına göre dizilmiş başlangıç bireyinden geliyor. Katı kipte
+dekoder, sonraki durağın kutuları önce verildiğinde teslimat sırası yapısını
+kendisi kuruyor; bundan sonra GA'nın işi geometrik sıkıştırma ve durak bilgisi
+buna katkı vermiyor. En iyi çözümlerin %59'u son 1.000 değerlendirmede
+bulunduğu için 20.000 değerlendirme de denendi; sonuç değişmedi.
+
+Ek operatörler (`crossover="durak_ox"`, `moves` içinde `"one_al"`) kodda
+seçenek olarak duruyor. Önerilen yapılandırma öneride tanımlandığı gibi
+bırakıldı. H1'in kararı İP 4'te test kümesi ve 30 tekrarla verilecek; ön
+denemelere göre H1 bu biçimiyle büyük olasılıkla desteklenmeyecek.
+
+Çalıştırma: `python scripts/ablasyon.py 5 ilk|durak_ox|one_al 5000`,
+`python scripts/ablasyon.py 5 butce 20000`.
+
 ## Sıradaki
 
-- İP 2: durak duyarlı operatörlerin yeniden tasarımı (güçlü taban çizgisini geçecek biçimde).
-- İP 3: rota katmanı.
+- H1 için yön kararı: durak bilgisini dekoderin yerleşim kuralına taşımak ya da tohumlama ile operatörlerin katkısını ayrı ayrı raporlamak (danışmanla).
+- İP 3: rota katmanı ve LMRRC verisi.
+- İP 4: test kümesinde 30 tekrarlı deneyler (5.000 değerlendirmeyle yaklaşık 4 saat).
 
 ## Lisans
 
