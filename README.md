@@ -193,7 +193,15 @@ Kazanç ayar kümesindekinden küçük; ölçek seçimi kısmen ayar kümesine u
 
 ## Sıradaki
 
-- Bölge kuralının zayıf kaldığı örnekler (doğrulamada BR3-98, BR5-98): bölge başlangıcını yerleşen hacme göre güncellemek.
+- Uyarlamalı durak bölgesi: bölge başlangıcını sabit tahmin yerine yerleşen
+  hacme göre güncellemek. Hedef, bölge kuralının standart GA'nın gerisinde
+  kaldığı doğrulama örnekleri (14'te 5; ör. BR3-98, BR5-98). Tek deneme;
+  doğrulamada kazandırmazsa mevcut hâli raporlanır.
+- Literatürle kıyas: yayımlanmış çok duraklı ya da 3B yüklemeli örnek seti
+  (ör. Junqueira vd. 2012, 3L-CVRP örnekleri) bulunursa GA orada da
+  çalıştırılır. Sentetik kısıtlı sonuçlar başka çalışmalarla kıyaslanamıyor.
+- Doğrulama kümesi her ayarda biraz daha kirleniyor; GA'ya az dokunulacak,
+  test kümesine İP 4'e kadar hiç dokunulmayacak.
 - İP 3: rota katmanı ve LMRRC verisi.
 - İP 4: test kümesinde 30 tekrarlı deneyler (5.000 değerlendirmeyle yaklaşık 4 saat).
 
