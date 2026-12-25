@@ -69,6 +69,11 @@ class GAConfig:
     seed_frac: float = 0.0  # durak duyarlı tohumlanan birey oranı
     stop_moves: bool = False  # durak içi takas ve durak bloğu taşıma
     moves: tuple = ("takas", "durak_ici", "blok")  # stop_moves açıkken seçilecek sıra hamleleri
+    zone_scale: float = 0.0  # > 0: dekoder durak bölgeleriyle yerleştirir (durak kuralı dekoderde)
+    zone_gene: bool = False  # bölge ölçeği bireyde gen olarak taşınır ve evrimleşir
+    zone_range: tuple = (0.5, 1.3)  # gen değer aralığı
+    zone_sigma: float = 0.1  # gen mutasyonunun standart sapması
+    stop_group: bool = False  # dekoder kutuları durağa göre gruplar (durak kuralı dekoderde)
     crossover: str = "ox1"  # "ox1" ya da "durak_ox" (durak dizilişini koruyan)
     min_support: float = 0.0
     heur_seed: bool = True  # başlangıca sezgisel sıralı bireyler (tüm yapılandırmalara eşit)
@@ -90,6 +95,7 @@ class GAResult:
     seconds: float
     best_eval: int  # en iyi çözümün bulunduğu değerlendirme
     history: list[tuple[int, float]] = field(default_factory=list)  # (değerlendirme, en iyi uygunluk)
+    zone_scale: float = 0.0  # en iyi çözümün bölge ölçeği
 
     @property
     def volume_util(self) -> float:
@@ -240,17 +246,22 @@ def run_ga(inst: Instance, cfg: GAConfig) -> GAResult:
     evals = 0
     strict_eval = cfg.eval_mode == "kati"
 
-    def evaluate(order, ori_box):
+    use_gene = cfg.zone_gene and has_stops
+    lo, hi = cfg.zone_range
+
+    def evaluate(order, ori_box, zsc):
         nonlocal evals
         evals += 1
         pl = decode(inst, order, ori_box[order], min_support=cfg.min_support,
-                    strict=strict_eval, allowed=allowed)
+                    strict=strict_eval, allowed=allowed, stop_group=cfg.stop_group,
+                    zone_scale=zsc)
         return fitness_of(inst, pl), ~pl.placed
 
     n_seed = int(round(cfg.seed_frac * N)) if has_stops else 0
     orders = [stop_seeded_order(inst.stop, rng) if i < n_seed else rng.permutation(n)
               for i in range(N)]
     oris = [random_orientations(allowed, rng) for _ in range(N)]
+    zscs = [float(rng.uniform(lo, hi)) if use_gene else cfg.zone_scale for _ in range(N)]
     if cfg.heur_seed:
         # son bireylerin yerine: hacme göre azalan sıra; duraklı örnekte ayrıca
         # durak (son inen önce) + durak içinde hacme göre azalan sıra
@@ -261,7 +272,9 @@ def run_ga(inst: Instance, cfg: GAConfig) -> GAResult:
         for h, o in enumerate(heur):
             orders[N - 1 - h] = o.astype(np.int64)
             oris[N - 1 - h] = allowed.argmax(axis=1)
-    ev = [evaluate(o, r) for o, r in zip(orders, oris)]
+            if use_gene:
+                zscs[N - 1 - h] = cfg.zone_scale if cfg.zone_scale > 0 else 1.0
+    ev = [evaluate(o, r, z) for o, r, z in zip(orders, oris, zscs)]
     fit = np.array([e[0] for e in ev])
     unpl = [e[1] for e in ev]
     # sıra tabanlı rulet: en iyi N, en kötü 1 ağırlık
@@ -269,7 +282,7 @@ def run_ga(inst: Instance, cfg: GAConfig) -> GAResult:
     rank_p = rank_w / rank_w.sum()
 
     best_i = int(np.argmax(fit))
-    best = (orders[best_i].copy(), oris[best_i].copy(), float(fit[best_i]))
+    best = (orders[best_i].copy(), oris[best_i].copy(), float(fit[best_i]), zscs[best_i])
     best_eval = int(best_i) + 1
     history = [(evals, best[2])]
 
@@ -279,6 +292,7 @@ def run_ga(inst: Instance, cfg: GAConfig) -> GAResult:
         new_oris = [oris[i].copy() for i in srt[:cfg.elite]]
         new_fit = [fit[i] for i in srt[:cfg.elite]]
         new_unpl = [unpl[i] for i in srt[:cfg.elite]]
+        new_zscs = [zscs[i] for i in srt[:cfg.elite]]
         while len(new_orders) < N and evals < cfg.max_evals:
             i1 = select(srt, fit, cfg, rank_p, rng)
             i2 = select(srt, fit, cfg, rank_p, rng)
@@ -288,8 +302,12 @@ def run_ga(inst: Instance, cfg: GAConfig) -> GAResult:
                 else:
                     child, from_p1 = ox1(orders[i1], orders[i2], rng)
                 cori = np.where(from_p1, oris[i1], oris[i2])
+                czs = zscs[i1] if rng.random() < 0.5 else zscs[i2]
             else:
                 child, cori = orders[i1].copy(), oris[i1].copy()
+                czs = zscs[i1]
+            if use_gene and rng.random() < cfg.mut_rate:
+                czs = float(np.clip(czs + rng.normal(0.0, cfg.zone_sigma), lo, hi))
             if rng.random() < cfg.mut_rate:
                 move = cfg.moves[int(rng.integers(len(cfg.moves)))] if use_stop else "takas"
                 if move == "takas":
@@ -304,18 +322,21 @@ def run_ga(inst: Instance, cfg: GAConfig) -> GAResult:
                 b = int(rng.integers(n))
                 opts = np.flatnonzero(allowed[b])
                 cori[b] = int(rng.choice(opts))
-            f, u = evaluate(child, cori)
+            f, u = evaluate(child, cori, czs)
+            new_zscs.append(czs)
             new_orders.append(child)
             new_oris.append(cori)
             new_fit.append(f)
             new_unpl.append(u)
             if f > best[2] + 1e-12:
-                best = (child.copy(), cori.copy(), f)
+                best = (child.copy(), cori.copy(), f, czs)
                 best_eval = evals
                 history.append((evals, f))
         orders, oris, fit, unpl = new_orders, new_oris, np.array(new_fit), new_unpl
+        zscs = new_zscs
 
     final = decode(inst, best[0], best[1][best[0]], min_support=cfg.min_support,
-                   strict=True, allowed=allowed)
+                   strict=True, allowed=allowed, stop_group=cfg.stop_group,
+                   zone_scale=best[3])
     return GAResult(best[0], best[1], best[2], final, evals,
-                    time.perf_counter() - t0, best_eval, history)
+                    time.perf_counter() - t0, best_eval, history, best[3])

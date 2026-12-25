@@ -38,6 +38,28 @@ if KUME == "butce":
         "durak (tohum+hamleler)": dict(seed_frac=0.2, stop_moves=True),
         "onerilen": dict(p_tournament=0.7, seed_frac=0.2, stop_moves=True),
     }
+if KUME == "dekoder":
+    VARYANTLAR = {
+        "standart": dict(),
+        "dekoder grup": dict(stop_group=True),
+        "dekoder grup +durak ici": dict(stop_group=True, stop_moves=True, moves=("takas", "durak_ici")),
+        "dekoder grup +hibrit": dict(stop_group=True, p_tournament=0.7),
+    }
+if KUME == "bolge":
+    VARYANTLAR = {
+        "standart": dict(),
+        "bolge 1.0": dict(zone_scale=1.0),
+        "bolge 0.8": dict(zone_scale=0.8),
+        "bolge 1.0 +hibrit": dict(zone_scale=1.0, p_tournament=0.7),
+        "bolge 1.0 +durak ici": dict(zone_scale=1.0, stop_moves=True, moves=("takas", "durak_ici")),
+    }
+if KUME == "bolge_gen":
+    VARYANTLAR = {
+        "standart": dict(),
+        "bolge 1.0": dict(zone_scale=1.0),
+        "bolge geni": dict(zone_scale=1.0, zone_gene=True),
+        "bolge geni +hibrit": dict(zone_scale=1.0, zone_gene=True, p_tournament=0.7),
+    }
 if KUME == "one_al":
     VARYANTLAR = {
         "standart": dict(),

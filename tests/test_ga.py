@@ -176,3 +176,15 @@ def test_one_alma_ile_ga_calisir():
     f = res.final
     r = check(inst, f.placed, f.pos, f.size, f.orient, min_support=0.8)
     assert r.geometric_ok and not r.blocked and not r.overloaded and not r.on_fragile
+
+
+@pytest.mark.parametrize("gen", [False, True])
+def test_bolge_kurali_ile_ga_ihlalsiz(gen):
+    inst = add_synthetic_constraints(load_br(3, 99), seed=99)
+    res = run_ga(inst, GAConfig.of("standart", max_evals=300, seed=4, min_support=0.8,
+                                   zone_scale=1.0, zone_gene=gen))
+    f = res.final
+    r = check(inst, f.placed, f.pos, f.size, f.orient, min_support=0.8)
+    assert r.geometric_ok and not r.blocked and not r.overloaded and not r.on_fragile
+    assert 0.5 <= res.zone_scale <= 1.3
+    assert abs(f.volume_util - res.fitness) < 1e-9  # nihai plan, en iyinin kendi ölçeğiyle

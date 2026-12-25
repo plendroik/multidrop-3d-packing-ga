@@ -82,8 +82,18 @@ def _overlap_1d(a0, a1, b0, b1):
 
 
 @njit(cache=True)
-def _ep_less(ax, ay, az, bx, by, bz):
-    """(x, z, y) sözlük sırası karşılaştırması."""
+def _ep_less(ax, ay, az, bx, by, bz, mode):
+    """Uç nokta önceliği: mode 0 = (x, z, y), mode 1 = (z, x, y) sözlük sırası."""
+    if mode == 1:
+        if az < bz - TOL:
+            return True
+        if az > bz + TOL:
+            return False
+        if ax < bx - TOL:
+            return True
+        if ax > bx + TOL:
+            return False
+        return ay < by - TOL
     if ax < bx - TOL:
         return True
     if ax > bx + TOL:
@@ -132,7 +142,7 @@ def _project(X, Y, Z, axis, k, px, py, pz, sx, sy, sz):
 
 @njit(cache=True)
 def _decode_core(order, orient_pref, dims, allowed, weight, fragile, stop, load_cap,
-                 L, W, H, max_weight, min_support, strict):
+                 L, W, H, max_weight, min_support, strict, ep_mode, zs):
     n = dims.shape[0]
     use_load = False
     for i in range(n):
@@ -177,6 +187,30 @@ def _decode_core(order, orient_pref, dims, allowed, weight, fragile, stop, load_
     ey[0] = 0.0
     ez[0] = 0.0
     ne = 1
+    # durak bölgeleri: her bölgenin başlangıcına (zs, 0, 0) uç noktası
+    use_zone = False
+    for i in range(n):
+        if zs[i] > TOL:
+            use_zone = True
+            X = zs[i]
+            dup = False
+            ins = ne
+            for e in range(ne):
+                if abs(ex[e] - X) <= TOL and ey[e] <= TOL and ez[e] <= TOL:
+                    dup = True
+                    break
+                if ins == ne and _ep_less(X, 0.0, 0.0, ex[e], ey[e], ez[e], ep_mode):
+                    ins = e
+            if dup or X >= L - TOL:
+                continue
+            for e in range(ne, ins, -1):
+                ex[e] = ex[e - 1]
+                ey[e] = ey[e - 1]
+                ez[e] = ez[e - 1]
+            ex[ins] = X
+            ey[ins] = 0.0
+            ez[ins] = 0.0
+            ne += 1
     ori_try = np.empty(6, dtype=np.int64)
     new_blk = np.empty(n, dtype=np.int64)
     new_frg = np.empty(n, dtype=np.int64)
@@ -207,7 +241,13 @@ def _decode_core(order, orient_pref, dims, allowed, weight, fragile, stop, load_
         b_nfrg = 0
         b_ncs = 0
         b_area = 1.0
-        for e in range(ne):
+        zb = zs[b]
+        for pe in range(ne * (2 if use_zone else 1)):
+            # bölge kipinde önce kutunun bölgesindeki (x >= zs) uç noktalar, sonra diğerleri
+            e = pe % ne
+            if use_zone:
+                if (pe < ne) != (ex[e] >= zb - TOL):
+                    continue
             X = ex[e]
             Y = ey[e]
             Z = ez[e]
@@ -419,7 +459,7 @@ def _decode_core(order, orient_pref, dims, allowed, weight, fragile, stop, load_
                 if (abs(ex[e] - X) <= TOL and abs(ey[e] - Y) <= TOL and abs(ez[e] - Z) <= TOL):
                     dup = True
                     break
-                if ins == ne and _ep_less(X, Y, Z, ex[e], ey[e], ez[e]):
+                if ins == ne and _ep_less(X, Y, Z, ex[e], ey[e], ez[e], ep_mode):
                     ins = e
             if dup or ne >= cap:
                 continue
@@ -438,22 +478,49 @@ def _decode_core(order, orient_pref, dims, allowed, weight, fragile, stop, load_
     return placed, pos, size, orient, blocked, on_fragile, overloaded, load, weight_excess
 
 
+def zone_starts(inst: Instance, scale: float) -> np.ndarray:
+    """Her kutu için durak bölgesinin x başlangıcı (scale = 0: bölge yok).
+
+    Durak s'nin bölgesi, s'den sonra inen durakların toplam kutu hacminin
+    konteyner kesitine (W x H) bölümünün scale katından başlar: son inen durak
+    kabin duvarında (x = 0), ilk inen kapıya en yakın bölgededir."""
+    n = inst.n
+    if scale <= 0.0 or len(np.unique(inst.stop)) < 2:
+        return np.zeros(n)
+    _, W, H = (float(v) for v in inst.container)
+    vol = inst.dims.prod(axis=1)
+    later = np.array([vol[inst.stop > s].sum() for s in inst.stop])
+    return scale * later / (W * H)
+
+
 def decode(inst: Instance, order: np.ndarray, orient_pref: np.ndarray, *,
            min_support: float = 0.0, strict: bool = False,
-           allowed: np.ndarray | None = None) -> Placement:
+           allowed: np.ndarray | None = None, stop_group: bool = False,
+           ep_rule: str = "xzy", zone_scale: float = 0.0) -> Placement:
     """Bir kromozomu çözümler.
 
     order: kutu indekslerinin permütasyonu; orient_pref: her sıra konumu için
     tercih edilen yönelim (0-5). min_support: z > 0 kutular için alt yüzün en
     az ne kadarının desteklenmesi gerektiği (0 = destek şartı yok).
+
+    stop_group: kutular önce durağa göre gruplanır (son inen önce yüklenir),
+    kromozom yalnızca grup içi sırayı belirler. Durak bilgisi böylece GA
+    operatörlerinden dekoderin yerleştirme kuralına taşınır.
     """
+    order = np.asarray(order, dtype=np.int64)
+    orient_pref = np.asarray(orient_pref, dtype=np.int64)
+    if stop_group:
+        g = np.argsort(-inst.stop[order], kind="stable")
+        order, orient_pref = order[g], orient_pref[g]
     if allowed is None:
         allowed = inst.allowed_orientations()
+    zs = zone_starts(inst, zone_scale)
     L, W, H = (float(v) for v in inst.container)
     placed, pos, size, orient, blocked, on_fragile, overloaded, load, wex = _decode_core(
         np.asarray(order, dtype=np.int64), np.asarray(orient_pref, dtype=np.int64),
         inst.dims, allowed, inst.weight, inst.fragile, inst.stop, inst.load_cap,
-        L, W, H, float(inst.max_weight), float(min_support), bool(strict))
+        L, W, H, float(inst.max_weight), float(min_support), bool(strict),
+        {"xzy": 0, "zxy": 1}[ep_rule], zs)
     vol = float((size[placed].prod(axis=1)).sum()) / inst.container_volume
     return Placement(placed, pos, size, orient, blocked, on_fragile, overloaded, load,
                      float(wex), vol)
