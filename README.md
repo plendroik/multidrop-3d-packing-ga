@@ -128,9 +128,72 @@ denemelere göre H1 bu biçimiyle büyük olasılıkla desteklenmeyecek.
 Çalıştırma: `python scripts/ablasyon.py 5 ilk|durak_ox|one_al 5000`,
 `python scripts/ablasyon.py 5 butce 20000`.
 
+## İP 2: durak bilgisini dekodere taşıma (2026-12-25)
+
+Ablasyon, durak duyarlı operatörlerin katkı vermediğini gösterdi. Hacim
+kaybının nereden geldiğini ayırmak için greedy çözüm (GA'sız) ölçüldü:
+
+| Greedy, kısıtlı ayar kümesi | Hacim |
+|---|---|
+| Durak sırasıyla yükleme, LIFO denetimi açık | %47,1 |
+| Durak sırasıyla yükleme, LIFO denetimi kapalı | %49,0 |
+| Hacim sırasıyla yükleme, LIFO denetimi kapalı | %61,8 |
+
+LIFO denetiminin kendisi yaklaşık 2 puan götürüyor; asıl kayıp (yaklaşık 13
+puan) kutuları durak sırasıyla yüklemekten geliyor: erken inen durağın büyük
+kutuları sona kalıyor ve boş alan o noktada parçalanmış oluyor. Kalan
+kısıtların greedy maliyeti: destek 0,8 için 17,5; yük taşıma 9,5; kırılganlık
+4,6 puan; ağırlık sınırı etkisiz.
+
+Denenen iki dekoder kuralı:
+
+- Durak gruplama (`stop_group=True`): dekoder kutuları durağa göre gruplar,
+  kromozom yalnız grup içi sırayı belirler (Bortfeldt 2012 ve Männel ve
+  Bortfeldt 2016'daki yaklaşım). Yukarıdaki teşhisle uyumlu olarak kötüleştirdi:
+  standart GA'ya göre -2,9 puan, p = 0,017.
+- Durak bölgesi (`zone_scale`): her durağa bir x bölgesi ayrılır. Durak s'nin
+  bölgesi, s'den sonra inen durakların toplam kutu hacminin konteyner kesitine
+  (W x H) bölümünün `zone_scale` katından başlar; her bölge başına (x, 0, 0)
+  uç noktası eklenir. Kutu önce kendi bölgesindeki (x >= bölge başı) uç
+  noktalarda, sonra diğerlerinde denenir. Yükleme sırası serbest kalır,
+  teslimat sırasını yerleşim kuralı sağlar; ihlal denetimi değişmez. Greedy
+  kazancı 2 durakta 9,2; 5 durakta 9,3; 10 durakta 3,4 puan. Çözümleme 1,4
+  ms'den 1,8 ms'ye çıkar.
+
+GA ablasyonu (ayar kümesi, 5 tekrar, 5.000 değerlendirme):
+
+| Varyant | Ort. hacim | Fark | Kazanan/14 | p |
+|---|---|---|---|---|
+| standart | %61,12 | | | |
+| dekoder grup | %58,19 | -2,93 | 2 | 0,017 |
+| bölge, ölçek 0,8 | %65,03 | +3,92 | 13 | < 0,001 |
+| bölge, ölçek 1,0 | %66,26 | +5,15 | 13 | < 0,001 |
+| bölge 1,0 + hibrit seçilim | %66,24 | +5,12 | 13 | < 0,001 |
+| bölge 1,0 + durak içi takas | %66,28 | +5,16 | 14 | < 0,001 |
+
+Ölçeği bireyde gen olarak evrimleştirmek (`zone_gene=True`, aralık 0,5-1,3)
+sabit 1,0'a göre fark vermedi (+0,42 puan, p = 0,81); sabit ölçek seçildi.
+Yeni yapılandırma `bolge`: standart GA operatörleri + bölge kuralı (ölçek 1,0).
+Öneride tanımlanan dört yapılandırma değiştirilmedi.
+
+Doğrulama kümesi (her sınıftan 97 ve 98 numaralı örnekler; tasarım kararlarında
+kullanılmadı), 5 tekrar:
+
+| Yapılandırma | Ort. hacim | Fark | Kazanan/14 | p |
+|---|---|---|---|---|
+| standart | %55,62 | | | |
+| onerilen (öneride tanımlanan) | %56,44 | +0,82 | 8 | 0,43 |
+| bolge | %57,86 | +2,24 | 9 | 0,042 |
+
+Kazanç ayar kümesindekinden küçük; ölçek seçimi kısmen ayar kümesine uymuş.
+İP 4'te H1, test kümesinde (70 örnek, 30 tekrar) iki biçimiyle de sınanacak:
+öneride tanımlanan operatör tabanlı `onerilen` ve dekoder tabanlı `bolge`.
+
+Çalıştırma: `python scripts/ablasyon.py 5 dekoder|bolge|bolge_gen|dogrulama 5000`.
+
 ## Sıradaki
 
-- H1 için yön kararı: durak bilgisini dekoderin yerleşim kuralına taşımak ya da tohumlama ile operatörlerin katkısını ayrı ayrı raporlamak (danışmanla).
+- Bölge kuralının zayıf kaldığı örnekler (doğrulamada BR3-98, BR5-98): bölge başlangıcını yerleşen hacme göre güncellemek.
 - İP 3: rota katmanı ve LMRRC verisi.
 - İP 4: test kümesinde 30 tekrarlı deneyler (5.000 değerlendirmeyle yaklaşık 4 saat).
 

@@ -54,6 +54,9 @@ YAPILANDIRMALAR = {
     "hibrit": dict(p_tournament=0.7, seed_frac=0.0, stop_moves=False),
     "durak": dict(p_tournament=1.0, seed_frac=0.2, stop_moves=True),
     "onerilen": dict(p_tournament=0.7, seed_frac=0.2, stop_moves=True),
+    # İP 2 ablasyonundan sonra eklendi: durak bilgisi operatörlerde değil dekoderde
+    # (durak bölgesi yerleşim kuralı), operatörler standart GA ile aynı
+    "bolge": dict(p_tournament=1.0, seed_frac=0.0, stop_moves=False, zone_scale=1.0),
 }
 
 
@@ -302,7 +305,9 @@ def run_ga(inst: Instance, cfg: GAConfig) -> GAResult:
                 else:
                     child, from_p1 = ox1(orders[i1], orders[i2], rng)
                 cori = np.where(from_p1, oris[i1], oris[i2])
-                czs = zscs[i1] if rng.random() < 0.5 else zscs[i2]
+                # rastgele sayıyı yalnız gen açıkken çek: gen kapalı yapılandırmaların
+                # rastgele akışı (ve önceki sonuçlar) değişmesin
+                czs = zscs[i2] if use_gene and rng.random() < 0.5 else zscs[i1]
             else:
                 child, cori = orders[i1].copy(), oris[i1].copy()
                 czs = zscs[i1]

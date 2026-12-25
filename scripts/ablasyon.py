@@ -19,8 +19,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from kutuga.br import load_br  # noqa: E402
 from kutuga.constraints import add_synthetic_constraints  # noqa: E402
-from kutuga.ga import GAConfig, run_ga  # noqa: E402
-from kutuga.sets import AYAR  # noqa: E402
+from kutuga.ga import YAPILANDIRMALAR, GAConfig, run_ga  # noqa: E402
+from kutuga.sets import AYAR, DOGRULAMA  # noqa: E402
 
 VARYANTLAR = {
     "standart": dict(),
@@ -60,6 +60,9 @@ if KUME == "bolge_gen":
         "bolge geni": dict(zone_scale=1.0, zone_gene=True),
         "bolge geni +hibrit": dict(zone_scale=1.0, zone_gene=True, p_tournament=0.7),
     }
+if KUME == "dogrulama":
+    VARYANTLAR = {ad: dict(YAPILANDIRMALAR[ad]) for ad in ("standart", "onerilen", "bolge")}
+ORNEKLER = DOGRULAMA if KUME == "dogrulama" else AYAR
 if KUME == "one_al":
     VARYANTLAR = {
         "standart": dict(),
@@ -91,7 +94,7 @@ def is_(args):
 
 def main():
     tekrar = int(sys.argv[1]) if len(sys.argv) > 1 else 5
-    isler = [(c, i, ad, t) for c, i in AYAR for ad in VARYANTLAR for t in range(tekrar)]
+    isler = [(c, i, ad, t) for c, i in ORNEKLER for ad in VARYANTLAR for t in range(tekrar)]
     t0 = time.perf_counter()
     with ProcessPoolExecutor(30) as ex:
         sonuc = list(ex.map(is_, isler, chunksize=1))
